@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.10.0
+
+- Moved to ikigai-core 0.5.7 (clean reuse on by default), ikigai-http 0.9.0,
+  ikigai-conformance 0.16.0, and ikigai-vocab 0.5.7.
+
 ### Changed (BREAKING: needs a minor release, not a patch)
 
 - **A meeting is a resource** (ledger #4519): `urn:meeting:id:{m}` (id `meeting-id`), where `{m}`
