@@ -1,8 +1,11 @@
 //! `ikigai-meeting` — video-conference scheduling as ikigai ROC resources.
 //!
 //! `urn:meeting:schedule` (a provider-agnostic facade) dispatches to pluggable backends
-//! `urn:meeting:<provider>:schedule`, the same shape as `urn:llm:ask`. Slice 0 ships a **Zoom**
-//! backend over Server-to-Server OAuth. The scheduled meeting's join URL is emitted as
+//! `urn:meeting:<provider>:schedule`, the same shape as `urn:llm:ask`: `provider=` picks one,
+//! and Zoom is the default. Two backends ship: **Zoom**, over Server-to-Server OAuth, and the
+//! **plain link** ([`link_space`], `urn:meeting:link:schedule`): the teacher's own join link on
+//! any platform, checked and answered in the same faces, with no request, no secret and nothing
+//! stored. The scheduled meeting's join URL is emitted as
 //! `ical:conference` (RFC 7986's CONFERENCE property), so ONE value flows into the `.ics`, the
 //! calendar event, and — later — an org entry, without re-plumbing at each destination.
 //!
@@ -76,6 +79,12 @@
 //! hermetic tests against a fake transport (no live credentials needed).
 #![forbid(unsafe_code)]
 
+mod link;
+pub use link::{
+    link_space, LinkBackend, LINK_EVENT_PREFIX, LINK_NOT_STORED, LINK_PROVIDER, LINK_SCHEDULE,
+    MAX_LINK_CHARS, NOT_FOR_A_LINK,
+};
+
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use ikigai_core::{
@@ -118,6 +127,9 @@ pub const CAP_HOST_TEACHER: &str = "urn:cap:meeting:host:teacher:";
 
 /// The meeting length when `duration` is not given, in minutes.
 pub const DEFAULT_MINUTES: u32 = 30;
+
+/// The providers the facade's `provider=` names; the first is the default.
+pub const PROVIDERS: [&str; 2] = ["zoom", LINK_PROVIDER];
 
 /// How long before its stated expiry a cached token stops being used, in seconds. A token whose
 /// `expires_in` is no longer than this is used once and not cached.
@@ -234,8 +246,10 @@ impl ZoomConfig {
 }
 
 /// The meeting module. Binds `urn:meeting:schedule` (facade) and `urn:meeting:zoom:schedule`
-/// (backend). Slice 0 has one provider, so the facade delegates straight to Zoom; when more
-/// backends land it becomes a `provider=`/registry-default router (the `urn:llm:ask` shape).
+/// (backend). The facade picks the provider by `provider=` (the `urn:llm:ask` convention):
+/// `zoom`, the default, or `link`, the teacher's own join link, answered in-process by the
+/// plain-link backend. A host that also wants the plain-link backend's own door,
+/// `urn:meeting:link:schedule`, binds [`link_space`] beside this space.
 ///
 /// What a caller sees when Zoom answers an error (ledger #1546): the variant, its class and its
 /// display are ikigai-http's one status table's, with this module's words as the detail and the
@@ -630,6 +644,23 @@ impl Outcome {
 #[async_trait]
 impl Endpoint for ZoomBackend {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        // The facade picks the provider (`provider=`, the `urn:llm:ask` convention); Zoom is
+        // the default, so a caller that names none gets what it got before.
+        if self.id == FACADE_ID {
+            match optional(inv, "provider")?.as_deref() {
+                None | Some("zoom") => {}
+                Some(LINK_PROVIDER) => return link::schedule(inv),
+                Some(_) => return Err(invalid("provider", "not one of zoom, link")),
+            }
+        }
+        // A join link is the plain-link backend's input. Zoom makes its own link, so one given
+        // here is refused by name rather than dropped.
+        if inv.request.args.contains_key("url") {
+            return Err(invalid(
+                "url",
+                "means nothing for Zoom, which makes its own join link; use provider=link",
+            ));
+        }
         // Inputs are held to their declared classes: a value outside the class is a typed
         // `InvalidArgument` that names the input and never echoes the value.
         let topic = required(inv, "topic")?;
@@ -697,8 +728,32 @@ impl Endpoint for ZoomBackend {
             .input(attendees_spec())
             .input(agenda_spec())
             .input(content_spec());
-        for spec in setting_specs(true) {
+        // The facade states no default for a Zoom setting: the default is Zoom's, applied when
+        // Zoom is the provider, and a kernel-filled value would be indistinguishable from a
+        // caller's request that provider=link must refuse.
+        for spec in setting_specs(self.id != FACADE_ID) {
             description = description.input(spec);
+        }
+        if self.id == FACADE_ID {
+            description = description
+                .input(
+                    ArgSpec::new("provider")
+                        .summary(
+                            "the backend: zoom (the default) or link (the teacher's own \
+                             meeting link, given as url)",
+                        )
+                        .class(XSD_STRING)
+                        .one_of(PROVIDERS)
+                        .default_value(PROVIDERS[0])
+                        .optional(),
+                )
+                .input(
+                    link::url_spec()
+                        .summary(
+                            "the join link, for provider=link only (see urn:meeting:link:schedule)",
+                        )
+                        .optional(),
+                );
         }
         description
             .input(teacher_spec())
@@ -721,6 +776,17 @@ impl Endpoint for ZoomBackend {
 #[async_trait]
 impl Endpoint for MeetingById {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        // A plain link is not stored here: there is nothing to read, move or cancel.
+        if inv
+            .bindings
+            .get("m")
+            .is_some_and(|m| m.starts_with("link-"))
+        {
+            return Err(Error::Unsupported {
+                verb: Some(inv.request.verb),
+                detail: LINK_NOT_STORED.to_string(),
+            });
+        }
         let m = meeting_name(inv)?;
         match inv.request.verb {
             Verb::Source => {

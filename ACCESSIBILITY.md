@@ -24,6 +24,13 @@ and how to report a barrier. It is not a conformance claim. Adapted from the
 - **One meeting** from `urn:meeting:id:{m}` (`src/lib.rs`): Source and Sink answer the same
   three faces; Delete answers one sentence, `Canceled meeting urn:meeting:id:{m}.`, as
   `text/plain`. The JSON face carries the host link only for the presenter.
+- **A plain-link meeting** from `urn:meeting:link:schedule`, or the facade with
+  `provider=link` (`src/link.rs`): the same three faces, with the join link as given, the start
+  in UTC and no passcode field. Its refusals name `url` and the rule it breaks (for example
+  `not https; a meeting link must use https`, `longer than 2,048 characters`) and never repeat
+  the link, which can carry a passcode; a Zoom setting or `teacher` is refused by name with a
+  sentence saying to set it on the link's platform. On `urn:meeting:id:link-…`, Source, Sink and
+  Delete answer one sentence saying where a plain link is read, changed or removed.
 - **Refusals** (`src/lib.rs`): a missing input (`MissingArgument`, naming it), an input outside
   its type (`InvalidArgument`, naming it and saying the form it takes, for example `not a list
   of email addresses (separated by commas, semicolons or whitespace)`), a capability that does
@@ -75,6 +82,9 @@ it does not repeat the source review or run browser or assistive technology chec
 | Meeting resource refusals are named without echoing values | Pass | `tests/meeting_resource.rs`: `a_malformed_meeting_name_is_invalid_before_any_request`, `a_setting_outside_its_type_is_named_and_not_echoed`, `a_teacher_is_reached_only_through_their_own_grant`, `an_update_with_nothing_to_change_is_refused_before_any_request`; run by `cargo test --all-targets` (Cargo 1.99.0, rustc 1.99.0) on 2026-11-27 and by CI. Selected cases, not every input. |
 | Host link withheld from all but the presenter | Pass | `tests/meeting_resource.rs`: `the_host_link_is_sealed_to_the_presenter`; `tests/conformance.rs`: `the_meeting_resource_serves_its_declared_faces_and_denies_first`; same command and CI. Checks the JSON keys served, not a host's presentation. |
 | Cancellation sentence names the meeting | Pass | `tests/conformance.rs`: `the_meeting_resource_serves_its_declared_faces_and_denies_first` checks the exact text and media type; same command and CI. Does not evaluate spoken clarity. |
+| Plain-link refusals name the input and rule without echoing the link | Pass | `tests/link.rs`: `each_link_rule_is_refused_by_name_without_repeating_the_link` (nine links, each rule; asserts the name `url`, the rule's words, and that neither the passcode nor the host appears), `zoom_arguments_are_refused_by_name_never_ignored`, `time_rules_are_zooms`; run by `cargo test --all-targets` (Cargo 1.100.1, rustc 1.100.1) on 2027-01-01. Selected cases, not every input. |
+| Plain-link sentence on `urn:meeting:id:link-…` | Pass | `tests/link.rs`: `a_link_meeting_name_answers_where_the_link_lives` checks the sentence for Source, Sink and Delete; same command. Does not evaluate spoken clarity. |
+| Plain-link default output includes meeting context | Fail | Same limitation as Zoom's: the default face is only the join link, without topic or start time (`the_three_faces_under_no_capability_at_all`). |
 | Documentation rendering and browser presentation | Blocked | No browser rendering check was run for the Markdown or output in a consuming host; no browser evaluation was configured for this update. |
 | Manual keyboard | Blocked | No person performed a keyboard pass in a consuming tool; no interactive evaluation session was available for this update. |
 | Automated accessibility checker | Blocked | No axe or other automated accessibility checker was run on rendered documentation or output; no browser checker was configured. Rust tests are not an accessibility checker. |

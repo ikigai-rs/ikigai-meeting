@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- **A plain-link backend** (ledger #4520): `urn:meeting:link:schedule` (id
+  `meeting-link-schedule`, bound by `link_space()`) takes the teacher's own join link (`url`) for
+  a meeting on any platform beside `topic`, `start`, `duration`, `timezone`, `attendees` and
+  `agenda`, and answers the join link, the shareable graph or the JSON envelope. It makes no
+  request, reads no secret, stores nothing and declares no capability. The link must be `https`
+  with a host, no user name or password, at most 2,048 characters and no control character or
+  space; each refusal names `url` and the rule and never repeats the link. `teacher` and the Zoom
+  settings are refused by name. A local start needs `timezone`; the answer's start is UTC. The
+  graph's event is named `urn:meeting:link:event:<hash of link and UTC start>`; the envelope has
+  no `meeting` key. `urn:meeting:id:link-…` answers that a plain link is changed or removed where
+  the session holds it.
+- **The facade picks the provider**: `provider=zoom` (the default, unchanged for a caller that
+  names none) or `provider=link`.
+
+### Changed
+
+- The facade `urn:meeting:schedule` declares `provider` and `url`, and no longer declares
+  defaults for the Zoom settings (Zoom still applies them when it is the provider).
+- Zoom, through the facade or `urn:meeting:zoom:schedule`, refuses a `url` by name instead of
+  ignoring it.
+
 ## 0.10.0
 
 - Moved to ikigai-core 0.5.7 (clean reuse on by default), ikigai-http 0.9.0,

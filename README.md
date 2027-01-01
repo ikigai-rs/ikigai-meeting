@@ -3,9 +3,10 @@
 Video-conference scheduling as [ikigai](https://ikigai-rs.dev) ROC resources.
 
 `urn:meeting:schedule` is a provider-agnostic **facade** that dispatches to pluggable backends
-`urn:meeting:<provider>:schedule` — the same shape as `urn:llm:ask`. **One backend ships today:
-Zoom**, over Server-to-Server OAuth. Adding another means adding an endpoint under its own
-provider IRI; the facade needs no change.
+`urn:meeting:<provider>:schedule` — the same shape as `urn:llm:ask`. **Two backends ship:
+Zoom**, over Server-to-Server OAuth, and **the plain link** (`urn:meeting:link:schedule`), the
+teacher's own join link on any platform. The facade picks one by `provider=`; see "Choosing the
+provider" and "The plain-link backend".
 
 Each meeting is then a resource, **`urn:meeting:id:{m}`**: Source reads it, Sink moves or
 changes it, Delete cancels it, so a moved session moves its meeting. `{m}` is provider-neutral
@@ -101,6 +102,74 @@ a returned string retains its spelling, including leading zeros. No schedule ans
 every invocation creates a meeting. `ttl_str` in the implementation escapes Turtle strings;
 it does not calculate a cache lifetime.
 
+## Choosing the provider
+
+`urn:meeting:schedule` takes `provider=`, as `urn:llm:ask` does: `zoom` (the default) or
+`link`. A caller that names none gets Zoom, exactly as before. Any other value is an
+`InvalidArgument` naming `provider`. With `provider=link` the facade needs `url` and answers as
+`urn:meeting:link:schedule` does (below).
+
+Zoom, through the facade or its own door, refuses a `url` by name: Zoom makes its own join link,
+so a link given to it would otherwise be dropped. The facade declares no default for the Zoom
+settings (`waiting_room` and the rest): their defaults are Zoom's and still apply when Zoom is the
+provider, but a value the kernel filled in could not be told from one a caller asked for, and
+`provider=link` must refuse the second.
+
+**What the facade needs.** Its one Sink declares what its default needs, `urn:cap:net:*` and
+`urn:cap:secret:read:*`, and the kernel checks a declaration per action, not per argument. So a
+caller holding neither family who asks the facade for a plain link is refused with `Denied`
+before the facade runs. What stands in the way is that contract: a `requires` that held only for
+`provider=zoom` would need the kernel to check requirements per argument value, which ikigai-core
+does not do. Such a caller calls `urn:meeting:link:schedule` itself, which declares nothing. A
+caller holding any grant under each family (not the Zoom hosts or credential names) gets the
+plain link through the facade, since the link path reaches no host and reads no secret.
+
+## The plain-link backend
+
+`Sink urn:meeting:link:schedule url=… topic=… start=… [duration=30] [timezone=…] [attendees=…] [agenda=…] [as=…]`
+
+The backend **stores nothing**: the class's own session already holds its meeting link, so a
+second copy here could only disagree with it. It makes no request and reads no secret, and its
+space, `ikigai_meeting::link_space()`, takes no transport, keystore or configuration. A host
+binds it beside `space(…)`.
+
+**The link's rules.** `url` must be `https`, have a host, carry no user name or password, be at
+most 2,048 characters and hold no control character or space. Each refusal is an
+`InvalidArgument` that names `url` and the rule, and never repeats the link: a meeting link often
+carries its own passcode.
+
+**Arguments that mean nothing here are refused by name, never ignored**: `teacher`,
+`waiting_room`, `join_before_host`, `authenticated_join` and `auto_recording`. A teacher who asks
+for a waiting room must not believe there is one; they set it on the platform the link is for.
+
+**Time** follows Zoom's rules by the same code: a real calendar date and time, a recognized IANA
+`timezone`, and no local time in a daylight saving gap or overlap. A local time needs a
+`timezone` here, because there is no account zone to fall back on. The answer gives the start in
+UTC. `duration` and `attendees` are held as Zoom holds them.
+
+**Faces**, the same three as Zoom's:
+
+- default (`text/plain`) → the join link
+- `as=text/turtle` → the shareable graph: an `ical:Vevent` with `schema:provider "link"`,
+  `ical:summary`, `ical:description` (the agenda, when given), `ical:conference` (the link),
+  one `ical:attendee <mailto:…>` per attendee, `ical:dtstart` in UTC and `ical:duration`. No
+  blank node.
+- `as=application/json` → the envelope: `event`, `provider` (`link`), `join_url`, `topic`,
+  `agenda`, `start_time` (UTC), `duration`, `attendees`. **It has no `meeting` key**: there is no
+  stored meeting for `urn:meeting:id:{m}` to read. There is no host link and no passcode field.
+
+**The event's name** is `urn:meeting:link:event:` and 32 hex digits: a 128-bit FNV-1a hash of the
+join link, a NUL byte, and the start instant in UTC. The same link at the same instant is the
+same name, however the start was written, so the same call twice gives the same name; a new
+title or length keeps it, and another instant or link is another event. It is the graph's
+subject and the envelope's `event`. It is a name, not an address: nothing answers it, and it is
+deliberately not under `urn:meeting:id:`.
+
+**`urn:meeting:id:link-…`.** Source, Sink and Delete on a `link-` name answer `Unsupported`
+with the sentence "A plain meeting link is not stored by ikigai-meeting: read, change or remove
+it where the class's session holds it." The resource declares Zoom's capabilities, so a caller
+without them is refused with `Denied` first.
+
 ## Injection, not dependencies
 
 Like ikigai-llm, no HTTP client and no keystore are baked in. The host injects:
@@ -143,7 +212,8 @@ once more with a fresh one.
 
 ## Capabilities
 
-Every action declares `urn:cap:net:*` and `urn:cap:secret:read:*`, so the kernel refuses a caller
+The plain-link backend declares no capability: it reaches no host and reads no secret. Every
+other action declares `urn:cap:net:*` and `urn:cap:secret:read:*`, so the kernel refuses a caller
 holding no grant under either family before the endpoint runs. The backend's own rules then
 require the two Zoom hosts (`urn:cap:net:zoom.us`, `urn:cap:net:api.zoom.us` — port-aware) and
 each credential's name (`urn:cap:secret:read:zoom-account-id`, `…:zoom-client-id`,
@@ -209,6 +279,7 @@ Each schedule endpoint has its own stable description id and matching catalog la
 | `urn:meeting:schedule` (facade) | `meeting-schedule` |
 | `urn:meeting:zoom:schedule` (Zoom backend) | `meeting-zoom-schedule` |
 | `urn:meeting:id:{m}` (one meeting) | `meeting-id` |
+| `urn:meeting:link:schedule` (plain-link backend) | `meeting-link-schedule` |
 
 These short kebab-case ids are also the names used by the MCP projection and by arrangement
 `door` declarations. Since 0.7.0, each id identifies exactly one endpoint when both are bound in
@@ -223,7 +294,8 @@ them to work a host must bind this crate's space *and* supply a `SecretReader`, 
 Zoom credentials stored under the names "Zoom setup" gives, and a record per teacher who uses
 their own account. The Zoom request and response shapes follow Zoom's published API and are
 covered by hermetic tests; no live Zoom call has confirmed the update, cancel and refresh
-shapes. Google Meet and Teams backends, and the org-entry
+shapes. `urn:meeting:link:schedule` answers a teacher's own link for any platform. Google Meet
+and Teams backends, and the org-entry
 scheduling path, do not exist yet.
 
 ## Accessibility
