@@ -11,8 +11,8 @@ use super::{
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use ikigai_core::{
-    ArgSpec, Description, Endpoint, EndpointSpace, Error, Exact, FailureClass, Invocation,
-    Representation, Result, Verb,
+    ArgSpec, ContentId, Description, Endpoint, EndpointSpace, Error, Exact, FailureClass,
+    Invocation, Representation, Result, Verb,
 };
 use serde_json::json;
 
@@ -170,12 +170,12 @@ fn link_url(inv: &Invocation<'_>) -> Result<String> {
         Err(Error::MissingArgument(_)) => return Err(Error::MissingArgument("url".to_string())),
         Err(_) => return Err(invalid("url", "expected an inline UTF-8 value")),
     };
-    check_link(raw).map_err(|rule| invalid("url", rule))?;
-    Ok(raw.to_string())
+    check_link(raw).map_err(|rule| invalid("url", rule))
 }
 
-/// The rule a link breaks, or none.
-pub(crate) fn check_link(raw: &str) -> std::result::Result<(), &'static str> {
+/// The link as the URL standard writes it (a name outside ASCII as `xn--`, a path outside ASCII
+/// percent-encoded), so every face answers one ASCII link; or the rule it breaks.
+pub(crate) fn check_link(raw: &str) -> std::result::Result<String, &'static str> {
     if raw.chars().count() > MAX_LINK_CHARS {
         return Err("longer than 2,048 characters");
     }
@@ -190,13 +190,21 @@ pub(crate) fn check_link(raw: &str) -> std::result::Result<(), &'static str> {
     if parsed.scheme() != "https" {
         return Err("not https; a meeting link must use https");
     }
+    // The URL standard also reads `https:host` and `https:/host` as links. A person who wrote
+    // one of those made a slip, so it is refused and not repaired.
+    if !raw
+        .get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("https://"))
+    {
+        return Err("not an absolute https link");
+    }
     if parsed.host_str().is_none_or(str::is_empty) {
         return Err("has no host");
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("carries a user name or password; give the link without them");
     }
-    Ok(())
+    Ok(parsed.into())
 }
 
 /// A session's meeting from a plain link. Nothing here is stored.
@@ -211,8 +219,8 @@ struct LinkMeeting {
 }
 
 impl LinkMeeting {
-    /// The event's stable name: [`LINK_EVENT_PREFIX`] and 32 hex digits of a 128-bit FNV-1a
-    /// hash of the join link and the start instant in UTC. The same link at the same instant is
+    /// The event's stable name: [`LINK_EVENT_PREFIX`] and the 64 hex digits of the BLAKE3
+    /// digest of the join link and the start instant in UTC. The same link at the same instant is
     /// the same event; a new title or length is not a new one.
     fn name(&self) -> String {
         format!(
@@ -282,19 +290,9 @@ impl LinkMeeting {
     }
 }
 
-/// 128-bit FNV-1a of the link, a NUL, and the UTC start, as 32 lowercase hex digits. Stable
-/// across releases and platforms (no randomized hasher); a name, not a secret.
+/// The BLAKE3 digest ([`ContentId`]) of the link, a NUL and the UTC start, in hex. A name, not a
+/// secret: the graph that carries it carries the link too.
 pub(crate) fn event_key(join_url: &str, start_utc: &str) -> String {
-    const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
-    const PRIME: u128 = 0x0000000001000000000000000000013B;
-    let mut hash = OFFSET;
-    for byte in join_url
-        .bytes()
-        .chain(std::iter::once(0))
-        .chain(start_utc.bytes())
-    {
-        hash ^= u128::from(byte);
-        hash = hash.wrapping_mul(PRIME);
-    }
-    format!("{hash:032x}")
+    let id = ContentId::of(format!("{join_url}\0{start_utc}").as_bytes()).to_string();
+    id.strip_prefix("b3:").unwrap_or(&id).to_string()
 }

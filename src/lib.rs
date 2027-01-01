@@ -2269,12 +2269,12 @@ fn ttl_str(s: &str) -> String {
 fn ttl_iri(iri: &str) -> String {
     let mut out = String::with_capacity(iri.len() + 2);
     out.push('<');
-    for byte in iri.bytes() {
-        match byte {
-            b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`' | b'\\' | 0x00..=0x20 => {
-                out.push_str(&format!("%{byte:02X}"));
+    for c in iri.chars() {
+        match c {
+            '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\' | '\0'..=' ' => {
+                out.push_str(&format!("%{:02X}", u32::from(c)));
             }
-            _ => out.push(byte as char),
+            _ => out.push(c),
         }
     }
     out.push('>');
@@ -2987,6 +2987,11 @@ mod tests {
         assert_eq!(
             ttl_iri("https://zoom.us/j/1?pwd=a b>c"),
             "<https://zoom.us/j/1?pwd=a%20b%3Ec>"
+        );
+        // An IRI may hold characters outside ASCII: each stays one character.
+        assert_eq!(
+            ttl_iri("mailto:zoë@example.org"),
+            "<mailto:zoë@example.org>"
         );
     }
 }

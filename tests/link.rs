@@ -132,7 +132,7 @@ fn the_backend_declares_no_capability() {
 #[test]
 fn each_link_rule_is_refused_by_name_without_repeating_the_link() {
     let long = format!("https://meet.example.org/{}", "a".repeat(2048));
-    let cases: [(&str, &str); 9] = [
+    let cases: [(&str, &str); 11] = [
         ("http://meet.example.org/j/1?pwd=PASSCODE-9f31", "not https"),
         ("ftp://meet.example.org/j/1?pwd=PASSCODE-9f31", "not https"),
         ("https://", "no host"),
@@ -154,6 +154,14 @@ fn each_link_rule_is_refused_by_name_without_repeating_the_link() {
             "space or a control",
         ),
         ("PASSCODE-9f31", "not an absolute https link"),
+        (
+            "https:meet.example.org/j/1?pwd=PASSCODE-9f31",
+            "not an absolute https link",
+        ),
+        (
+            "https:/meet.example.org/j/1?pwd=PASSCODE-9f31",
+            "not an absolute https link",
+        ),
     ];
     for (url, rule) in cases {
         let err = issue(LINK_SCHEDULE, &with(&[("url", url)])).unwrap_err();
@@ -174,6 +182,29 @@ fn each_link_rule_is_refused_by_name_without_repeating_the_link() {
     assert!(
         matches!(&err, Error::MissingArgument(n) if n == "url"),
         "{err}"
+    );
+}
+
+/// A link outside ASCII is answered as one ASCII link, the same in every face.
+#[test]
+fn a_link_outside_ascii_is_one_link_in_every_face() {
+    let written = "https://b\u{fc}cher.example/caf\u{e9}?pwd=\u{202e}a>b";
+    let answered = "https://xn--bcher-kva.example/caf%C3%A9?pwd=%E2%80%AEa%3Eb";
+    let args = with(&[("url", written)]);
+    let (_, text) = issue(LINK_SCHEDULE, &args).unwrap();
+    assert_eq!(text, answered);
+    let envelope = json(&with(&[("url", written), ("as", "application/json")]));
+    assert_eq!(envelope["join_url"], answered);
+    let triples = turtle(&args);
+    let conference = triples
+        .iter()
+        .find(|t| t.predicate.as_str() == format!("{ICAL}conference"))
+        .unwrap();
+    assert_eq!(conference.object.to_string(), format!("<{answered}>"));
+    // Written either way, it is the same event.
+    assert_eq!(
+        subject(&triples),
+        subject(&turtle(&with(&[("url", answered)])))
     );
 }
 

@@ -136,7 +136,9 @@ binds it beside `space(…)`.
 **The link's rules.** `url` must be `https`, have a host, carry no user name or password, be at
 most 2,048 characters and hold no control character or space. Each refusal is an
 `InvalidArgument` that names `url` and the rule, and never repeats the link: a meeting link often
-carries its own passcode.
+carries its own passcode. The link is answered as the URL standard writes it, so a host name or
+path outside ASCII comes back encoded (`bücher.example` as `xn--bcher-kva.example`), the same in
+every face.
 
 **Arguments that mean nothing here are refused by name, never ignored**: `teacher`,
 `waiting_room`, `join_before_host`, `authenticated_join` and `auto_recording`. A teacher who asks
@@ -158,7 +160,7 @@ UTC. `duration` and `attendees` are held as Zoom holds them.
   `agenda`, `start_time` (UTC), `duration`, `attendees`. **It has no `meeting` key**: there is no
   stored meeting for `urn:meeting:id:{m}` to read. There is no host link and no passcode field.
 
-**The event's name** is `urn:meeting:link:event:` and 32 hex digits: a 128-bit FNV-1a hash of the
+**The event's name** is `urn:meeting:link:event:` and 64 hex digits: the BLAKE3 digest of the
 join link, a NUL byte, and the start instant in UTC. The same link at the same instant is the
 same name, however the start was written, so the same call twice gives the same name; a new
 title or length keeps it, and another instant or link is another event. It is the graph's
